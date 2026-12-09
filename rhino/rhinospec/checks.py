@@ -110,6 +110,7 @@ def floating(parts, tol=TOL_M):
 
 EXPECT_TOL_M = 0.0001   # default tolerance of an expected size: 0.1 mm, in any spec units
 MAX_EXPECT = 200
+MAX_APART_PAIRS = 100   # each pair costs a boolean intersection in Rhino
 
 
 def expect_keys(p):

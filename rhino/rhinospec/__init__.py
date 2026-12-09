@@ -42,6 +42,8 @@ def check(spec):
             if stations:   # sections need the real geometry
                 planned["stations_at_build"] = stations
             out["expect_planned"] = planned
+        if norm.get("apart"):   # overlaps need the real geometry
+            out["apart_at_build"] = sum(len(g) * (len(g) - 1) // 2 for g in norm["apart"])
         if norm.get("notes"):
             out["notes"] = norm["notes"]
         return json.dumps(out)

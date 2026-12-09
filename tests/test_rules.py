@@ -58,7 +58,11 @@ class Measured(unittest.TestCase):
                        'at:{"x":80}',                              # sizes at the drawing's stations
                        "world coordinates",                        # cutter written in the part's frame
                        "several Rhino windows",                    # work landing in another document
-                       "naked"):
+                       "naked",
+                       "`hollow`",                                 # shells derived from the section
+                       "`apart`",                                  # interference checked, not eyeballed
+                       "0.002 mm or finer",                        # press fit below the doc tolerance
+                       "RH-97145"):                                # Rhino 8 booleans wrong at doc tolerance
             self.assertIn(lesson, text)
 
     def test_doctor_knows_rhino_9_and_the_wrong_window(self):

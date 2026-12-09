@@ -532,6 +532,91 @@ def _measure(expect, measured, scale, tol):
     return boxes
 
 
+GRID = 14   # points per axis of the inside test over the boxes' overlap
+
+
+def _inside_share(a, b, box, tol):
+    """The share of a GRID^3 lattice over `box` that lies inside both solids: an estimate of the
+    overlap that needs no boolean. Points on a shared face do not count, so parts that only touch
+    give 0."""
+    n, hit = GRID, 0
+    d = box.Max - box.Min
+    for i in range(n):
+        for j in range(n):
+            for k in range(n):
+                q = rg.Point3d(box.Min.X + d.X * (i + 0.5) / n, box.Min.Y + d.Y * (j + 0.5) / n,
+                               box.Min.Z + d.Z * (k + 0.5) / n)
+                if any(s.IsPointInside(q, tol, True) for s in a) and any(s.IsPointInside(q, tol, True) for s in b):
+                    hit += 1
+    return hit / float(n ** 3)
+
+
+def _shared_volume(a, b, tol, limit):
+    """The volume the two sets share, from a boolean intersection, or None when no boolean gives
+    a believable one. In Rhino 8 a boolean at the document tolerance can return a wrong result
+    with no error (RH-97145, still open in 8.35), and null below it; ten times the tolerance is
+    the published workaround, so both are tried and a volume is kept only when it fits inside
+    the smaller part."""
+    for t in (tol, tol * 10):
+        res = rg.Brep.CreateBooleanIntersection(_net(rg.Brep, a), _net(rg.Brep, b), t)
+        if res is None:
+            continue
+        vol = sum(abs(r.GetVolume()) for r in res)
+        if vol <= limit * 1.001:
+            return vol
+    return None
+
+
+def _overlaps(groups, measured, scale, tol):
+    """`apart`: every pair in a group must not share volume. Answers apart_ok and overlap
+    [{a, b, volume, at}] in spec units; touching is fine."""
+    ok, bad, unsure, seen = 0, [], [], set()
+    for g in groups:
+        for i in range(len(g)):
+            for j in range(i + 1, len(g)):
+                na, nb = g[i], g[j]
+                if (na, nb) in seen:
+                    continue
+                seen.add((na, nb))
+                a, b = measured.get(na, []), measured.get(nb, [])
+                if not a or not b:
+                    bad.append({"a": na, "b": nb, "error": "not built"})
+                    continue
+                ba, bb = rg.BoundingBox.Empty, rg.BoundingBox.Empty
+                for s in a:
+                    ba = rg.BoundingBox.Union(ba, s.GetBoundingBox(True))
+                for s in b:
+                    bb = rg.BoundingBox.Union(bb, s.GetBoundingBox(True))
+                box = rg.BoundingBox.Intersection(ba, bb)
+                d = box.Max - box.Min if box.IsValid else None
+                if d is None or min(d.X, d.Y, d.Z) <= tol:   # apart, or touching on a face
+                    ok += 1
+                    continue
+                limit = min(sum(abs(s.GetVolume()) for s in a), sum(abs(s.GetVolume()) for s in b))
+                share = _inside_share(a, b, box, tol)
+                vol = _shared_volume(a, b, tol, limit)
+                if share == 0 and vol is None:   # no boolean worked and the lattice saw nothing
+                    unsure.append([na, nb])
+                    continue
+                if share == 0 and vol <= limit * 1e-9:
+                    ok += 1   # touching parts give nothing, or a numerical speck
+                    continue
+                c = box.Center
+                entry = {"a": na, "b": nb, "at": [round(v / scale, 3) for v in (c.X, c.Y, c.Z)]}
+                if vol:
+                    entry["volume"] = round(vol / scale ** 3, 4)
+                else:   # no believable boolean: the lattice estimate
+                    entry["volume_about"] = round(share * d.X * d.Y * d.Z / scale ** 3, 4)
+                bad.append(entry)
+    # overlaps thinner than the document tolerance are not seen: say how fine the check was
+    out = {"apart_ok": ok, "apart_tol": round(tol / scale, 6)}
+    if bad:
+        out["overlap"] = bad[:20]
+    if unsure:   # thin overlaps can hide from the lattice: check these by hand
+        out["apart_unsure"] = unsure[:20]
+    return out
+
+
 def build(spec, doc=None, redraw=True):
     """Builds a spec already normalised by spec.validate. Returns a small summary dict.
 
@@ -548,6 +633,7 @@ def build(spec, doc=None, redraw=True):
     lang = spec.get("lang", "en")
     used = set()
     expect_names = set(e["name"] for e in spec.get("expect", []))
+    expect_names.update(n for g in spec.get("apart", []) for n in g)   # parts measured after the build
     measured = {}   # expected name -> the breps built for it, in document units
 
     undo = doc.BeginUndoRecord("rhinospec build")
@@ -665,8 +751,10 @@ def build(spec, doc=None, redraw=True):
            "layers": len(used), "units": str(doc.ModelUnitSystem)}
     if ids:
         out["bbox"] = [r3(bbox.Min), r3(bbox.Max)]
-    if expect_names:
+    if spec.get("expect"):
         out.update(compare(spec["expect"], _measure(spec["expect"], measured, scale, tol), spec["units"]))
+    if spec.get("apart"):
+        out.update(_overlaps(spec["apart"], measured, scale, tol))
     if warnings:
         out["warnings"] = warnings[:20]
         if len(warnings) > 20:

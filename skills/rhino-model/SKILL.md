@@ -67,7 +67,9 @@ The plugin folder, written `<plugin>` in facades.md and photo3d.md, is `${CLAUDE
 
 `expect` (top level, next to `units`): the dimensions the model must have, checked on the built geometry: `[{"name":"Body","size":[75,null,27],"min":[31,null,null],"max":[...],"tol":0.1}]` in spec units, `null` skips an axis, `name` is a part's `name`, `join` or `group`, or `"*"` for the whole model, `tol` defaults to 0.1 mm, `at:{"x":80}` measures the section by that plane instead of the whole part (a station of the drawing). `check_model` answers `expect_planned`, `build_model` answers `expect_ok` and `expect_fail` (`want`, `got`, `off` per axis). Use it whenever the user gave sizes.
 
-Limits: 2000 parts after expansion, 1000 facade elements, 500 points per polygon, coordinates within 1e6, 200 `expect` entries.
+`apart` (top level): groups of part names, joins or groups that must not overlap, `[["Cap","Body"]]`; the build answers `apart_ok`, `overlap` (`a`, `b`, `volume`, `at`, spec units) and `apart_unsure`. Touching is allowed; overlaps thinner than `apart_tol` (the document tolerance) are not seen.
+
+Limits: 2000 parts after expansion, 1000 facade elements, 500 points per polygon, coordinates within 1e6, 200 `expect` entries, 100 `apart` pairs.
 
 ## Workflow
 

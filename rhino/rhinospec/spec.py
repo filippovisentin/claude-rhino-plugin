@@ -866,6 +866,40 @@ def _expect(v, parts):
     return out
 
 
+def _apart(v, parts):
+    """`apart`: groups of parts that must not overlap, checked on the built geometry.
+
+    [["Cap", "Body"], ["Pin", "Hole wall", "Clip"]]: every pair inside a group. Each name is a
+    part's name, join or group. Touching is allowed; sharing volume is reported.
+    """
+    from .checks import MAX_APART_PAIRS, expect_keys
+
+    if not isinstance(v, list) or not v:
+        _fail("spec.apart", "expected a non-empty list of name groups")
+    known = set()
+    for p in parts:
+        known.update(expect_keys(p))
+    out, pairs = [], 0
+    for i, g in enumerate(v):
+        path = "spec.apart[%d]" % i
+        if not isinstance(g, list) or len(g) < 2:
+            _fail(path, 'expected at least two names, e.g. ["Cap", "Body"]')
+        names = []
+        for j, name in enumerate(g):
+            if not isinstance(name, str) or not NAME_RE.match(name):
+                _fail("%s[%d]" % (path, j), "a part name, join or group")
+            if name not in known:
+                _fail("%s[%d]" % (path, j), "no part has this name, join or group")
+            if name in names:
+                _fail("%s[%d]" % (path, j), "named twice")
+            names.append(name)
+        pairs += len(names) * (len(names) - 1) // 2
+        out.append(names)
+    if pairs > MAX_APART_PAIRS:
+        _fail("spec.apart", "at most %d pairs in all" % MAX_APART_PAIRS)
+    return out
+
+
 def validate(spec):
     """Returns a normalised spec: {v, units, layer, clear, parts:[primitive...]}.
 
@@ -875,7 +909,7 @@ def validate(spec):
 
     if not isinstance(spec, dict):
         _fail("spec", "expected a JSON object")
-    _unknown(spec, ("v", "units", "layer", "clear", "parts", "lang", "expect"), "spec")
+    _unknown(spec, ("v", "units", "layer", "clear", "parts", "lang", "expect", "apart"), "spec")
     lang = spec.get("lang", "en")
     if lang not in ("en", "it"):
         _fail("spec.lang", "expected en or it")
@@ -949,6 +983,8 @@ def validate(spec):
     out = {"v": VERSION, "units": units, "layer": layer, "clear": clear, "lang": lang, "parts": parts}
     if "expect" in spec:
         out["expect"] = _expect(spec["expect"], parts)
+    if "apart" in spec:
+        out["apart"] = _apart(spec["apart"], parts)
     if notes:
         out["notes"] = notes[:10]
     return out
