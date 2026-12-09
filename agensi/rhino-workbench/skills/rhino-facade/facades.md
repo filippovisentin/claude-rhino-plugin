@@ -56,6 +56,17 @@ Scope rule: model the building(s) the user requested. Keep observed, assumed and
    - Whole building from one face: the depth is not in the photo. Use the user's figure, a plan, a map or a side photo; otherwise a typical depth for the type, said as an assumption in the reply: row house 9-12 m, apartment or tenement block 12-14 m, historic palazzo 14-20 m, office slab 14-18 m, tower about as deep as it is wide. Check a block's faces on the photo with `overlay PHOTO SPEC.json OUT.jpg` (the front; `--face right` for another face read in px).
    - Historic facade: set `style:"classic"`, read the main cornice as one `molding` with `d` 0.6-1.2, the string courses between floors as thin `molding`s, the ground floor as `rustic` when it shows horizontal joints, and choose the roof the photo shows (`mansard` for steep tiled roofs with dormer windows, `hip` for four slopes).
    - Before building, check the spec once against the photo: each floor should have the same column count unless the photo clearly breaks the rhythm. For perspective photos or plans, use `building` and primitives from the main proportions.
+7. **Class check, the last step before building.** The thin elements around each window are where readings fail, even when the rules above were read. Go through the photo one window column at a time, floor by floor, and answer each line for that window; change the spec where the answer differs from it.
+
+   | Ask, for each window | If yes, the spec must have | Typical wrong reading |
+   |---|---|---|
+   | Is there a ledge, apron or sunk panel under it? | one `sill` box from the ledge top down to the bottom of that panel, a quarter of the window width wider on each side | the panel as `deco`, or no sill |
+   | Is there a hood, frieze or pediment above it? | one `cornice` box from the window top to the top of the hood, as wide as the sill (`shape` tri/seg/flat) | the hood as `deco`, a cornice floating at another height, or a `molding` for one window |
+   | Are there shutters beside it, or a shutter closed over it? | a `blind` box for each shutter; a closed shutter keeps its `window` box under it | a closed shutter read as a window only |
+   | Is it framed by flat strips running up the wall? | `pillar` boxes for the strips | the strips as `deco` |
+   | Is there a railing or balustrade panel in front of its foot? | a `balcony` box from the railing top to the slab underside | the panel as `deco` or `sill` |
+
+   Then two checks over the whole facade: every `deco` box is a discrete ornament (a console, keystone, cartouche, relief) and not a sill panel, a hood or a strip; every flat element of the elevation is in `els`, and hand-written primitives are kept for forms the facade cannot express (a V-shaped bay, a pointed balcony), never as a substitute for a sill, cornice, molding, pillar or balcony the facade can build. Draw the overlay again after these changes.
 
 ## Build and review
 

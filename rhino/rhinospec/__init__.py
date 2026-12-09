@@ -10,7 +10,7 @@ run() always returns one short JSON line, so a build costs a few dozen tokens of
 """
 import json
 
-from .checks import report
+from .checks import compare, planned_boxes, report
 from .spec import SpecError, validate
 
 __all__ = ["run", "check", "validate", "SpecError"]
@@ -33,6 +33,15 @@ def check(spec):
         norm = validate(_parse(spec))
         out = {"ok": True, "parts": len(norm["parts"])}
         out.update(report(norm["parts"], norm["units"]))
+        if norm.get("expect"):
+            # planned boxes: exact for boxes, panels, extrusions and lofts, conservative for
+            # rotated curved parts and pipes; the build measures the real geometry
+            whole = [e for e in norm["expect"] if "at" not in e]
+            planned = compare(whole, planned_boxes(norm["parts"]), norm["units"]) if whole else {}
+            stations = len(norm["expect"]) - len(whole)
+            if stations:   # sections need the real geometry
+                planned["stations_at_build"] = stations
+            out["expect_planned"] = planned
         if norm.get("notes"):
             out["notes"] = norm["notes"]
         return json.dumps(out)

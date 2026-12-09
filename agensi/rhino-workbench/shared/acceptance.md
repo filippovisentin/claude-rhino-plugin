@@ -9,7 +9,7 @@
 
 ## After building
 
-Read the actual result fields, including errors, warnings, notes and floating parts. Verify that intended categories and volumes were generated. Compare count/bounding box against the input's order of magnitude; do not treat counts as evidence that the visible shape is correct.
+Read the actual result fields, including errors, warnings, notes, floating parts and `expect_fail`. Every given dimension belongs in the spec's `expect`; a model with an `expect_fail` entry does not match its dimensions, whatever the image looks like. Verify that intended categories and volumes were generated. Compare count/bounding box against the input's order of magnitude; do not treat counts as evidence that the visible shape is correct.
 
 A source-runtime `ok:true` can still contain skipped geometry or failed cuts/intersections with the original solid retained. Resolve consequential warnings before calling a model complete. The builder groups an undo record; this is not a promise of automatic rollback or preservation of the old model on every failure.
 

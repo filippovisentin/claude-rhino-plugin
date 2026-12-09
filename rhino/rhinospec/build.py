@@ -12,6 +12,7 @@ import math
 import Rhino
 import Rhino.Geometry as rg
 
+from .checks import compare, expect_key, expect_keys
 from .naming import layer_color, layer_path
 from .plan import OPENING_SHAPES, opening_outline
 import System
@@ -50,6 +51,66 @@ def _polyline(points):
 
 def _closed_polyline(pts, to3d):
     return _polyline([to3d(p) for p in pts] + [to3d(pts[0])])
+
+
+def _smooth_open(points):
+    """A cubic curve through the points (a profile or a path measured at stations)."""
+    return rg.Curve.CreateInterpolatedCurve(_net(rg.Point3d, points), 3)
+
+
+def _smooth_closed(pts, to3d):
+    """A closed cubic curve through the points. ChordPeriodic only closes the curve when the
+    first point is repeated at the end (measured in Rhino 8)."""
+    ps = [to3d(p) for p in pts] + [to3d(pts[0])]
+    crv = rg.Curve.CreateInterpolatedCurve(_net(rg.Point3d, ps), 3, rg.CurveKnotStyle.ChordPeriodic)
+    if crv is None or not crv.IsClosed:
+        return None
+    return crv
+
+
+def _outline(pts, to3d, smooth):
+    return _smooth_closed(pts, to3d) if smooth else _closed_polyline(pts, to3d)
+
+
+def _half_ellipse(cx, cy, a, b, a0, a1):
+    """The arc of the ellipse centred at (cx, cy) with semi-axes a (x) and b (y), from angle a0 to a1."""
+    arc = rg.Arc(rg.Circle(rg.Plane.WorldXY, a), rg.Interval(a0, a1)).ToNurbsCurve()
+    arc.Transform(rg.Transform.Scale(rg.Plane.WorldXY, 1.0, b / a, 1.0))
+    arc.Transform(rg.Transform.Translation(cx, cy, 0))
+    return arc
+
+
+def _section_curve(s, tol):
+    """A shaped loft section as an exact closed curve in its plane, counter-clockwise, its seam
+    at the +x end of the section so that lofted sections do not twist."""
+    cx, cy, w, h, z = s["c"][0], s["c"][1], s["w"], s["h"], s["z"]
+    shape = s["shape"]
+    if shape == "slot" and s["flat"] <= 0:
+        shape = "ellipse"
+    if shape == "ellipse":
+        crv = rg.Ellipse(rg.Plane(rg.Point3d(cx, cy, 0), rg.Vector3d.ZAxis), w / 2.0, h / 2.0).ToNurbsCurve()
+    elif shape == "rect":
+        crv = rg.Rectangle3d(rg.Plane.WorldXY, rg.Interval(cx - w / 2.0, cx + w / 2.0),
+                             rg.Interval(cy - h / 2.0, cy + h / 2.0)).ToNurbsCurve()
+        if s["r"] > 0:
+            crv = rg.Curve.CreateFilletCornersCurve(crv, s["r"], tol, math.radians(1.0))
+    else:   # slot: straight sides along x, half-ellipse ends tangent to them
+        f, a, b = s["flat"] / 2.0, (w - s["flat"]) / 2.0, h / 2.0
+        pieces = [_half_ellipse(cx + f, cy, a, b, -math.pi / 2, math.pi / 2),
+                  rg.LineCurve(rg.Point3d(cx + f, cy + b, 0), rg.Point3d(cx - f, cy + b, 0)),
+                  _half_ellipse(cx - f, cy, a, b, math.pi / 2, 3 * math.pi / 2),
+                  rg.LineCurve(rg.Point3d(cx - f, cy - b, 0), rg.Point3d(cx + f, cy - b, 0))]
+        joined = rg.Curve.JoinCurves(_net(rg.Curve, pieces), tol)
+        crv = joined[0] if joined and len(joined) == 1 else None
+    if crv is None or not crv.IsClosed:
+        return None
+    if crv.ClosedCurveOrientation(rg.Vector3d.ZAxis) != rg.CurveOrientation.CounterClockwise:
+        crv.Reverse()
+    ok, t = crv.ClosestPoint(rg.Point3d(cx + w / 2.0, cy, 0))
+    if ok:
+        crv.ChangeClosedCurveSeam(t)
+    crv.Transform(rg.Transform.Translation(0, 0, z))
+    return crv
 
 
 def _ccw(pts):
@@ -130,6 +191,8 @@ def _cap(loft, sections, tol):
     capped = loft.CapPlanarHoles(tol)
     if capped is not None and capped.IsValid:
         return capped
+    if any("pts" not in s for s in sections):
+        return loft
     shortest = min(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
                    for s in sections for a, b in zip(s["pts"], s["pts"][1:] + s["pts"][:1]))
     if shortest > 0 and shortest / 4.0 < tol:
@@ -139,8 +202,25 @@ def _cap(loft, sections, tol):
     return loft
 
 
-def _revolve(profile, tol):
-    curve = _polyline([rg.Point3d(r, 0, z) for r, z in profile])
+def _revolve(profile, tol, smooth=False):
+    pts = [rg.Point3d(r, 0, z) for r, z in profile]
+    if smooth:
+        # the segments that close the profile on the axis (bottom and lid) stay straight: an
+        # interpolated curve would bulge past them (a vase 60 high came out 61.1, measured)
+        head = 1 if profile[0][0] == 0 else 0
+        tail = len(pts) - 1 if profile[-1][0] == 0 else len(pts)
+        mid = pts[head:tail]
+        pieces = [_smooth_open(mid) if len(mid) >= 3 else _polyline(mid)]
+        if head:
+            pieces.insert(0, rg.LineCurve(pts[0], pts[1]))
+        if tail < len(pts):
+            pieces.append(rg.LineCurve(pts[-2], pts[-1]))
+        joined = rg.Curve.JoinCurves(_net(rg.Curve, pieces), tol)
+        curve = joined[0] if joined and len(joined) == 1 else None
+    else:
+        curve = _polyline(pts)
+    if curve is None:
+        return None
     rs = rg.RevSurface.Create(curve, rg.Line(rg.Point3d(0, 0, 0), rg.Point3d(0, 0, 1)))
     if rs is None:
         return None
@@ -167,17 +247,23 @@ def _local_brep(p, tol):
     if t == "torus":
         rs = rg.Torus(rg.Plane.WorldXY, p["R"], p["r"]).ToRevSurface()
         return rg.Brep.CreateFromRevSurface(rs, False, False)
+    smooth = p.get("smooth", False)
     if t == "extrude":
-        crv = _closed_polyline(_ccw(p["pts"]), lambda q: rg.Point3d(q[0], q[1], 0))
-        return _extrude(crv, rg.Vector3d(0, 0, p["h"]), tol)
+        crv = _outline(_ccw(p["pts"]), lambda q: rg.Point3d(q[0], q[1], 0), smooth)
+        return _extrude(crv, rg.Vector3d(0, 0, p["h"]), tol) if crv else None
     if t == "prism":
-        crv = _closed_polyline(p["pts"], lambda q: rg.Point3d(q[0], 0, q[1]))
-        return _extrude(crv, rg.Vector3d(0, p["len"], 0), tol)
+        crv = _outline(p["pts"], lambda q: rg.Point3d(q[0], 0, q[1]), smooth)
+        return _extrude(crv, rg.Vector3d(0, p["len"], 0), tol) if crv else None
     if t == "revolve":
-        return _revolve(p["profile"], tol)
+        return _revolve(p["profile"], tol, smooth)
     if t == "loft":
-        curves = [_closed_polyline(_ccw(s["pts"]), lambda q, z=s["z"]: rg.Point3d(q[0], q[1], z))
-                  for s in p["sections"]]
+        if "pts" in p["sections"][0]:
+            curves = [_outline(_ccw(s["pts"]), lambda q, z=s["z"]: rg.Point3d(q[0], q[1], z), smooth)
+                      for s in p["sections"]]
+        else:
+            curves = [_section_curve(s, tol) for s in p["sections"]]
+        if any(c is None for c in curves):
+            return None
         lofts = rg.Brep.CreateFromLoft(_net(rg.Curve, curves), rg.Point3d.Unset, rg.Point3d.Unset, rg.LoftType.Normal, False)
         if not lofts:
             return None
@@ -201,7 +287,10 @@ def _local_brep(p, tol):
         path = rg.LineCurve(rg.Point3d(0, 0, 0), rg.Point3d(0, p["t"], 0))
         return faces[0].Faces[0].CreateExtrusion(path, True)
     if t == "pipe":
-        crv = _polyline([rg.Point3d(q[0], q[1], q[2]) for q in p["path"]])
+        pts = [rg.Point3d(q[0], q[1], q[2]) for q in p["path"]]
+        crv = _smooth_open(pts) if smooth else _polyline(pts)
+        if crv is None:
+            return None
         pipes = rg.Brep.CreatePipe(crv, p["r"], False, rg.PipeCapMode.Round, True, tol, math.radians(1.0))
         return pipes[0] if pipes else None
     return None
@@ -331,6 +420,34 @@ def _join(breps, tol):
     return breps
 
 
+def _measure(expect, measured, scale, tol):
+    """{expect_key: box in spec units}: the bounding box of each expected part, or of its section
+    by the plane of a station (`at`), measured on the built breps."""
+    boxes = {}
+    for e in expect:
+        key = expect_key(e)
+        if key in boxes or e["name"] not in measured:
+            continue
+        box = rg.BoundingBox.Empty
+        if "at" not in e:
+            for b in measured[e["name"]]:
+                box = rg.BoundingBox.Union(box, b.GetBoundingBox(True))
+        else:
+            (axis, v), = e["at"].items()
+            normal = {"x": rg.Vector3d.XAxis, "y": rg.Vector3d.YAxis, "z": rg.Vector3d.ZAxis}[axis]
+            origin = rg.Point3d(v * scale if axis == "x" else 0, v * scale if axis == "y" else 0,
+                                v * scale if axis == "z" else 0)
+            plane = rg.Plane(origin, normal)
+            for b in measured[e["name"]]:
+                ok, curves, _ = rg.Intersect.Intersection.BrepPlane(b, plane, tol)
+                for c in (curves or []) if ok else []:
+                    box = rg.BoundingBox.Union(box, c.GetBoundingBox(True))
+        if box.IsValid:
+            # back to spec units, so the reply compares like with like
+            boxes[key] = [c / scale for c in (box.Min.X, box.Min.Y, box.Min.Z, box.Max.X, box.Max.Y, box.Max.Z)]
+    return boxes
+
+
 def build(spec, doc=None, redraw=True):
     """Builds a spec already normalised by spec.validate. Returns a small summary dict.
 
@@ -346,6 +463,8 @@ def build(spec, doc=None, redraw=True):
     layer_idx, layer_name = _layer(doc, [spec["layer"]], cache=cache)
     lang = spec.get("lang", "en")
     used = set()
+    expect_names = set(e["name"] for e in spec.get("expect", []))
+    measured = {}   # expected name -> the breps built for it, in document units
 
     undo = doc.BeginUndoRecord("rhinospec build")
     try:
@@ -394,8 +513,13 @@ def build(spec, doc=None, redraw=True):
                 elif diff is not None and cutters and _engulfed(brep, cutters):
                     warnings.append("%s: cut removes the whole part, skipped" % label)
                     continue
+                elif cutters and not any(rg.BoundingBox.Intersection(brep.GetBoundingBox(True), c.GetBoundingBox(True)).IsValid
+                                         for c in cutters):
+                    warnings.append("%s: no cutter reaches the part (cut parts use world coordinates), kept uncut" % label)
                 else:
                     warnings.append("%s: cut failed, kept uncut" % label)
+            for k in expect_names.intersection(expect_keys(p) + ["*"]):
+                measured.setdefault(k, []).extend(pieces)   # the real geometry, after cuts and keeps
             attrs = Rhino.DocObjects.ObjectAttributes()
             glass = p.get("cat", "").endswith("glass")
             li, lname = _layer(doc, layer_path(spec["layer"], p, lang), layer_color(p), cache, glass)
@@ -452,6 +576,8 @@ def build(spec, doc=None, redraw=True):
            "layers": len(used), "units": str(doc.ModelUnitSystem)}
     if ids:
         out["bbox"] = [r3(bbox.Min), r3(bbox.Max)]
+    if expect_names:
+        out.update(compare(spec["expect"], _measure(spec["expect"], measured, scale, tol), spec["units"]))
     if warnings:
         out["warnings"] = warnings[:20]
         if len(warnings) > 20:

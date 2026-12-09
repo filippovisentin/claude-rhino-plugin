@@ -35,6 +35,8 @@ STYLES = ("plain", "classic", "modern")
 RAILS = ("balustrade", "iron", "solid", "glass")
 LEAVES = ("panel", "glass", "garage")   # door leaf: panelled, glazed (French, patio), sectional
 OPENINGS = ("window", "door", "shop")
+SMOOTHABLE = ("extrude", "prism", "revolve", "loft", "pipe")   # smooth: a curve through the points
+SECTION_SHAPES = ("ellipse", "rect", "slot")
 COMMON_KEYS = ("type", "name", "at", "rot", "tilt", "color", "cut", "keep", "group", "obj", "cat", "join")
 
 _KEYS = {
@@ -43,11 +45,11 @@ _KEYS = {
     "cone": ("r", "h", "r2"),
     "sphere": ("r",),
     "torus": ("R", "r"),
-    "extrude": ("pts", "h"),
-    "prism": ("pts", "len"),
-    "revolve": ("profile",),
-    "loft": ("sections",),
-    "pipe": ("path", "r"),
+    "extrude": ("pts", "h", "smooth"),
+    "prism": ("pts", "len", "smooth"),
+    "revolve": ("profile", "smooth"),
+    "loft": ("sections", "smooth"),
+    "pipe": ("path", "r", "smooth"),
     "panel": ("size", "t", "holes"),
     "array": ("of", "n", "step"),
     "building": ("footprint", "floors", "floor_h", "wall_t", "slab_t", "openings", "roof", "roof_h"),
@@ -215,19 +217,37 @@ def _primitive(part, path, allow_cut=True):
         for i, s in enumerate(secs):
             sp = "%s.sections[%d]" % (path, i)
             if not isinstance(s, dict):
-                _fail(sp, "expected {pts, z}")
-            _unknown(s, ("pts", "z"), sp)
+                _fail(sp, "expected {pts, z} or {shape, w, h, z}")
             z = _num(s.get("z"), sp + ".z")
             if last_z is not None and z <= last_z:
                 _fail(sp + ".z", "sections must rise strictly in z")
             last_z = z
-            pts = _polygon(s.get("pts"), sp + ".pts")
-            if out["sections"] and len(pts) != len(out["sections"][0]["pts"]):
-                _fail(sp + ".pts", "every section needs the same number of points")
-            out["sections"].append({"pts": pts, "z": z})
+            if "pts" in s:
+                _unknown(s, ("pts", "z"), sp)
+                if out["sections"] and "pts" not in out["sections"][0]:
+                    _fail(sp, "do not mix point sections with shaped sections")
+                pts = _polygon(s.get("pts"), sp + ".pts")
+                if out["sections"] and len(pts) != len(out["sections"][0]["pts"]):
+                    _fail(sp + ".pts", "every section needs the same number of points")
+                out["sections"].append({"pts": pts, "z": z})
+            else:
+                if out["sections"] and "pts" in out["sections"][0]:
+                    _fail(sp, "do not mix point sections with shaped sections")
+                out["sections"].append(_section_shape(s, sp, z))
+        if g("smooth") and "pts" not in out["sections"][0]:
+            _fail(path + ".smooth", "shaped sections are already smooth; smooth is for point sections")
     elif t == "pipe":
         out["path"] = _pts(g("path"), path + ".path", 3, 2)
         out["r"] = _num(g("r"), path + ".r", positive=True)
+    if t in SMOOTHABLE and "smooth" in part:
+        if not isinstance(part["smooth"], bool):
+            _fail(path + ".smooth", "expected true or false")
+        if part["smooth"]:
+            n = len(out["profile"] if t == "revolve" else out["path"] if t == "pipe" else
+                    out["sections"][0].get("pts", []) if t == "loft" else out["pts"])
+            if n < 3:
+                _fail(path + ".smooth", "a smooth curve needs at least 3 points")
+            out["smooth"] = True
     elif t == "panel":
         out["size"] = _vec(g("size"), path + ".size", 2, positive=True)  # [width u, height v] in local XZ
         out["t"] = _num(g("t"), path + ".t", positive=True)               # thickness along local +y
@@ -243,6 +263,31 @@ def _primitive(part, path, allow_cut=True):
                 hole = _vec(h, hp, 4)
             out["holes"].append(hole)
         check_holes(out["size"], out["holes"], path + ".holes")
+    return out
+
+
+def _section_shape(s, sp, z):
+    """A loft section given by its shape: ellipse, rect (corner radius r) or slot (two straight
+    sides along x, `flat` long, at y = +-h/2, closed by half-ellipses tangent to them)."""
+    _unknown(s, ("z", "shape", "w", "h", "r", "flat", "c"), sp)
+    shape = s.get("shape")
+    if shape not in SECTION_SHAPES:
+        _fail(sp + ".shape", "expected one of %s, or pts" % ", ".join(SECTION_SHAPES))
+    out = {"shape": shape, "z": z, "w": _num(s.get("w"), sp + ".w", positive=True),
+           "h": _num(s.get("h"), sp + ".h", positive=True),
+           "c": _vec(s.get("c", [0, 0]), sp + ".c", 2)}
+    if shape == "rect":
+        out["r"] = _num(s.get("r", 0), sp + ".r", lo=0)
+        if out["r"] >= min(out["w"], out["h"]) / 2.0:
+            _fail(sp + ".r", "corner radius must be under half the smaller side")
+    elif "r" in s:
+        _fail(sp + ".r", "only rect sections take a corner radius")
+    if shape == "slot":
+        out["flat"] = _num(s.get("flat", 0), sp + ".flat", lo=0)
+        if out["flat"] >= out["w"]:
+            _fail(sp + ".flat", "the straight sides must be shorter than w")
+    elif "flat" in s:
+        _fail(sp + ".flat", "only slot sections take flat")
     return out
 
 
@@ -755,6 +800,55 @@ def _column(part, path, m=1.0):
     return c
 
 
+def _expect(v, parts):
+    """`expect`: the sizes and positions the model must have, checked on the built geometry.
+
+    [{name, size:[x,y,z], min:[x,y,z], max:[x,y,z], tol}] in spec units; null skips an axis.
+    name is a part's name, join or group, or "*" for the whole model.
+    """
+    from .checks import MAX_EXPECT, expect_keys
+
+    if not isinstance(v, list) or not v:
+        _fail("spec.expect", "expected a non-empty list")
+    if len(v) > MAX_EXPECT:
+        _fail("spec.expect", "at most %d entries" % MAX_EXPECT)
+    known = {"*"}
+    for p in parts:
+        known.update(expect_keys(p))
+    out = []
+    for i, e in enumerate(v):
+        path = "spec.expect[%d]" % i
+        if not isinstance(e, dict):
+            _fail(path, "expected an object")
+        _unknown(e, ("name", "size", "min", "max", "tol", "at"), path)
+        name = e.get("name", "*")
+        if not isinstance(name, str) or not (name == "*" or NAME_RE.match(name)):
+            _fail(path + ".name", "a part name, join or group, or *")
+        if name not in known:
+            _fail(path + ".name", "no part has this name, join or group")
+        n = {"name": name}
+        if "at" in e:   # a station: the section of the part by the plane axis = value
+            at = e["at"]
+            if not isinstance(at, dict) or len(at) != 1 or list(at)[0] not in ("x", "y", "z"):
+                _fail(path + ".at", 'expected one plane, e.g. {"x": 80}')
+            axis = list(at)[0]
+            n["at"] = {axis: _num(at[axis], "%s.at.%s" % (path, axis))}
+        for key in ("size", "min", "max"):
+            if key not in e:
+                continue
+            vec = e[key]
+            if not isinstance(vec, list) or len(vec) != 3:
+                _fail(path + "." + key, "expected [x, y, z] (null to skip an axis)")
+            n[key] = [None if c is None else _num(c, "%s.%s[%d]" % (path, key, j), positive=(key == "size"))
+                      for j, c in enumerate(vec)]
+        if not any(c is not None for key in ("size", "min", "max") for c in n.get(key, [])):
+            _fail(path, "give at least one value in size, min or max")
+        if "tol" in e:
+            n["tol"] = _num(e["tol"], path + ".tol", positive=True)
+        out.append(n)
+    return out
+
+
 def validate(spec):
     """Returns a normalised spec: {v, units, layer, clear, parts:[primitive...]}.
 
@@ -764,7 +858,7 @@ def validate(spec):
 
     if not isinstance(spec, dict):
         _fail("spec", "expected a JSON object")
-    _unknown(spec, ("v", "units", "layer", "clear", "parts", "lang"), "spec")
+    _unknown(spec, ("v", "units", "layer", "clear", "parts", "lang", "expect"), "spec")
     lang = spec.get("lang", "en")
     if lang not in ("en", "it"):
         _fail("spec.lang", "expected en or it")
@@ -826,10 +920,18 @@ def validate(spec):
         elif t == "column":
             parts.extend(plan_column(_column(p, path, PER_M[units])))
         else:
-            parts.append(_primitive(p, path))
+            prim = _primitive(p, path)
+            parts.append(prim)
+            from .checks import stray_cuts
+            stray = stray_cuts(prim)
+            if stray:
+                notes.append("%s: %s do(es) not reach the part, nothing will be cut (cut and keep parts use "
+                             "world coordinates, not the part's own)" % (path, ", ".join(stray)))
         if len(parts) > MAX_PARTS:
             _fail(path, "model exceeds the %d part limit" % MAX_PARTS)
     out = {"v": VERSION, "units": units, "layer": layer, "clear": clear, "lang": lang, "parts": parts}
+    if "expect" in spec:
+        out["expect"] = _expect(spec["expect"], parts)
     if notes:
         out["notes"] = notes[:10]
     return out

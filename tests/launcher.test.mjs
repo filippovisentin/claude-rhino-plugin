@@ -21,6 +21,15 @@ function run(env = {}) {
   });
 }
 
+test("RHINO_MCP_VERSION adds McNeel's -v flag; --safe and an explicit -v are respected", async () => {
+  const { routerArgs } = await import("../scripts/find-router.mjs");
+  assert.deepEqual(routerArgs(["--safe"], {}), []);
+  assert.deepEqual(routerArgs([], { RHINO_MCP_VERSION: "9" }), ["-v", "9"]);
+  assert.deepEqual(routerArgs(["--safe", "x"], { RHINO_MCP_VERSION: " 9 " }), ["x", "-v", "9"]);
+  assert.deepEqual(routerArgs(["-v", "8"], { RHINO_MCP_VERSION: "9" }), ["-v", "8"]);
+  assert.deepEqual(routerArgs([], { RHINO_MCP_VERSION: "9; rm -rf" }), []);
+});
+
 test("proxies every message through to the end, unwrapping nested images", async () => {
   const { code, out } = await run();
   assert.equal(code, 0);

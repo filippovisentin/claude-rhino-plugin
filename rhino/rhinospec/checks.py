@@ -64,8 +64,14 @@ def bbox(p):
         xs, zs = [q[0] for q in p["pts"]], [q[1] for q in p["pts"]]
         return _rotated(at, rot, (min(xs), max(xs)), (0, p["len"]), (min(zs), max(zs)))
     if t == "loft":
-        xs = [q[0] for s in p["sections"] for q in s["pts"]]
-        ys = [q[1] for s in p["sections"] for q in s["pts"]]
+        xs, ys = [], []
+        for s in p["sections"]:
+            if "pts" in s:
+                xs += [q[0] for q in s["pts"]]
+                ys += [q[1] for q in s["pts"]]
+            else:   # shaped: exact extents of the section
+                xs += [s["c"][0] - s["w"] / 2.0, s["c"][0] + s["w"] / 2.0]
+                ys += [s["c"][1] - s["h"] / 2.0, s["c"][1] + s["h"] / 2.0]
         zs = [s["z"] for s in p["sections"]]
         return _rotated(at, rot, (min(xs), max(xs)), (min(ys), max(ys)), (min(zs), max(zs)))
     if t == "pipe":
@@ -102,11 +108,87 @@ def floating(parts, tol=TOL_M):
     return [parts[i].get("name") or "parts[%d] %s" % (i, parts[i]["type"]) for i in range(n) if not touched[i]], False
 
 
+EXPECT_TOL_M = 0.0001   # default tolerance of an expected size: 0.1 mm, in any spec units
+MAX_EXPECT = 200
+
+
+def expect_keys(p):
+    """The names an expectation can use for one part: its name, join and group."""
+    return [k for k in (p.get("name"), p.get("join"), p.get("group")) if k]
+
+
+def expect_key(e):
+    """Where an expectation's box is found: the name, or name@x=80 for a station."""
+    if "at" not in e:
+        return e["name"]
+    (axis, v), = e["at"].items()
+    return "%s@%s=%g" % (e["name"], axis, v)
+
+
+def compare(expect, boxes, units="m"):
+    """Checks measured boxes against the spec's `expect` list (pure Python).
+
+    boxes: {key: [x0, y0, z0, x1, y1, z1]} in spec units, keyed by expect_key ("*" for the
+    whole model, "Body@x=80" for the section of Body at x = 80).
+    Returns {"expect_ok": n} or {"expect_ok": n, "expect_fail": [...]}: one entry per value
+    outside its tolerance, with the wanted and the measured value.
+    """
+    default = EXPECT_TOL_M * PER_M.get(units, 1.0)
+    ok, fails = 0, []
+    for e in expect:
+        key = expect_key(e)
+        b = boxes.get(key)
+        if b is None:
+            fails.append({"name": key, "error": "the plane does not cut this part" if "at" in e
+                          else "no built part has this name, join or group"})
+            continue
+        tol = e.get("tol", default)
+        got = {"size": [b[3] - b[0], b[4] - b[1], b[5] - b[2]], "min": b[:3], "max": b[3:]}
+        good = True
+        for what in ("size", "min", "max"):
+            for axis, want in zip("xyz", e.get(what) or [None, None, None]):
+                if want is None:
+                    continue
+                g = got[what]["xyz".index(axis)]
+                if abs(g - want) > tol:
+                    good = False
+                    fails.append({"name": key, "check": "%s.%s" % (what, axis),
+                                  "want": want, "got": round(g, 4), "off": round(g - want, 4)})
+        ok += good
+    out = {"expect_ok": ok}
+    if fails:
+        out["expect_fail"] = fails[:20]
+        if len(fails) > 20:
+            out["expect_fail"].append("... %d more" % (len(fails) - 20))
+    return out
+
+
+def planned_boxes(parts):
+    """{name: box} from the planned parts (exact for boxes and panels, conservative otherwise)."""
+    boxes = {}
+    for p in parts:
+        b = bbox(p)
+        for k in expect_keys(p) + ["*"]:
+            o = boxes.get(k)
+            boxes[k] = b if o is None else [min(o[i], b[i]) for i in range(3)] + [max(o[i], b[i]) for i in range(3, 6)]
+    return boxes
+
+
+def stray_cuts(p):
+    """The cut and keep parts of one hand-written part whose box misses it, as "cut[0]": cut parts
+    are in world coordinates, and a cutter written in the part's own frame silently cuts nothing.
+    Boxes are conservative, so a stray reported here really misses."""
+    pb = bbox(p)
+    return ["%s[%d]" % (key, j) for key in ("cut", "keep") for j, c in enumerate(p.get(key, []))
+            if not _touch(pb, bbox(c), 0.0)]
+
+
 def report(parts, units="m"):
     """Summary fields for run()/check(): {} when everything touches."""
+    out = {}
     labels, skipped = floating(parts, TOL_M * PER_M.get(units, 1.0))
     if skipped:
-        return {"checks": "skipped (too many parts)"}
-    if not labels:
-        return {}
-    return {"floating": len(labels), "floating_examples": labels[:3]}
+        out["checks"] = "skipped (too many parts)"
+    elif labels:
+        out.update({"floating": len(labels), "floating_examples": labels[:3]})
+    return out

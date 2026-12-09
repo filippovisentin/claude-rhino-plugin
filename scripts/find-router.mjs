@@ -69,6 +69,18 @@ export function findInstalls() {
   return installs.sort((a, b) => compareVersions(b.version, a.version) || compareVersions(b.rhino, a.rhino));
 }
 
+// The router's arguments: ours minus --safe, plus McNeel's documented "-v 9" when
+// RHINO_MCP_VERSION picks a Rhino version (the router defaults to Rhino 8). An explicit -v wins.
+export function routerArgs(argv, env = process.env) {
+  const args = argv.filter((a) => a !== "--safe");
+  const v = (env.RHINO_MCP_VERSION ?? "").trim();
+  if (v && !args.includes("-v")) {
+    if (/^\d{1,2}$/.test(v)) args.push("-v", v);
+    else console.error(`[claude-rhino] RHINO_MCP_VERSION must be a Rhino major version such as 8 or 9, not "${v}": ignored`);
+  }
+  return args;
+}
+
 export function findRouter() {
   const override = process.env.RHINO_MCP_ROUTER;
   if (override) return existsSync(override) ? override : null;

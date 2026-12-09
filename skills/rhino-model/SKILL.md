@@ -1,6 +1,6 @@
 ---
 name: rhino-model
-description: Model 3D geometry in Rhino 8 from a text prompt, a description or a reference image (photo, sketch, plan) - buildings, massing, floor plans, products, furniture, jewellery, mechanical parts. Use when the user asks to model, build, draw, create or rebuild something in Rhino, or says "text to 3D", "image to 3D", "prompt to 3D". Writes a compact JSON spec that the rhinospec builder turns into solids, instead of long RhinoCommon scripts.
+description: Model 3D geometry in Rhino 8 from a text prompt, a description, given dimensions or a reference image (photo, sketch, plan, dimensioned drawing) - buildings, massing, floor plans, products, furniture, jewellery, mechanical parts. Use when the user asks to model, build, draw, create or rebuild something in Rhino, or says "text to 3D", "image to 3D", "prompt to 3D". Writes a compact JSON spec that the rhinospec builder turns into solids, instead of long RhinoCommon scripts.
 ---
 
 # Rhino model (spec to 3D)
@@ -41,7 +41,7 @@ Output is one line: `{"ok":true,"layer":"rhinospec::X","added":12,"removed":0,"b
 | extrude | `pts:[[x,y]..]` polygon, `h` | polygon in XY, up +z |
 | prism | `pts:[[x,z]..]` profile, `len` | profile in XZ, along +y |
 | revolve | `profile:[[r,z]..]` | around the Z axis (vases, knobs, rings, columns) |
-| loft | `sections:[{pts,z}..]` rising z | closed polygons, same point count |
+| loft | `sections:[{pts,z}..]` rising z, or shaped `{z, shape:"ellipse"\|"rect"\|"slot", w, h, r (rect corners), flat (slot), c:[x,y]}` | closed polygons with the same point count, or exact curves (do not mix); `slot` = straight sides along x, `flat` long, at y = ±h/2, with half-ellipse ends tangent to them |
 | pipe | `path:[[x,y,z]..]`, `r` | path relative to `at` |
 | array | `of:part`, `n:[nx,ny,nz]`, `step:[dx,dy,dz]`, `turn` (deg per copy), `pivot:[x,y]` | copies of one part; `turn` makes spirals and radial patterns |
 | panel | `size:[w,h]`, `t`, `holes:[[u,v,w,h]..]` | wall in XZ with rectangular holes, thickness +y |
@@ -50,6 +50,8 @@ Output is one line: `{"ok":true,"layer":"rhinospec::X","added":12,"removed":0,"b
 | column | `order: tuscan|doric|ionic|corinthian`, `h`, `d` (default h/7, /8, /9, /10), `count`, `spacing` (3 d), `axis: x|y` | classical column or colonnade standing at `at`: plinth, base, shaft with entasis, capital |
 | stair | `kind:"straight"` (`w` 1.0, `tread` 0.28, climbs +y) or `"spiral"` (`r` 0.9, `core` 0.1, `step` 25 deg), `h`, `rail: both|left|right|outer|none` | steps of about 0.17 m from `h`, handrails 0.9 m above the nosings |
 | block | see below | a whole rectangular building with a detailed facade on each side |
+
+`smooth:true` on `extrude`, `prism`, `revolve`, `pipe` and point lofts: a cubic curve through the points instead of straight segments (a revolve keeps its segments on the axis straight). It can bulge past the points: check the extremes with `expect`.
 
 `building`: `footprint:[[x,y]..]`, `floors`, `floor_h` (3), `wall_t` (0.3), `slab_t` (0.3), `roof:"flat|gable|none"`, `roof_h` (2), `openings:[{wall,offset,width,height,sill,floor:"all"|n,count,gap}]`. Wall `i` runs from footprint point `i` to `i+1`; `offset` is measured from its start along the wall. Gable roofs span the footprint's bounding box.
 
@@ -61,11 +63,14 @@ Output is one line: `{"ok":true,"layer":"rhinospec::X","added":12,"removed":0,"b
 
 The plugin folder, written `<plugin>` in facades.md and photo3d.md, is `${CLAUDE_PLUGIN_ROOT}`.
 
-Limits: 2000 parts after expansion, 1000 facade elements, 500 points per polygon, coordinates within 1e6.
+`expect` (top level, next to `units`): the dimensions the model must have, checked on the built geometry: `[{"name":"Body","size":[75,null,27],"min":[31,null,null],"max":[...],"tol":0.1}]` in spec units, `null` skips an axis, `name` is a part's `name`, `join` or `group`, or `"*"` for the whole model, `tol` defaults to 0.1 mm, `at:{"x":80}` measures the section by that plane instead of the whole part (a station of the drawing). `check_model` answers `expect_planned`, `build_model` answers `expect_ok` and `expect_fail` (`want`, `got`, `off` per axis). Use it whenever the user gave sizes.
+
+Limits: 2000 parts after expansion, 1000 facade elements, 500 points per polygon, coordinates within 1e6, 200 `expect` entries.
 
 ## Workflow
 
 1. **Size first.** Fix real dimensions before writing parts: from the prompt, from a stated reference (door 2.1 m, A4 sheet, coin), or the defaults in `${CLAUDE_PLUGIN_ROOT}/docs/dimensions.md` (furniture, objects, storeys, stairs, roofs). State the assumptions in one line.
+   **Given sizes, a dimensioned drawing, a sketch with numbers, a STEP or an existing model to check**: read `${CLAUDE_SKILL_DIR}/measured.md` first and follow it (state read first, interpretation before the build, shape read between stations, `expect` on every given size, the verification list). It overrides the token rules below where they differ.
 2. **Text or prompt to 3D**: decompose into the parts the user would name and give each a `group` in their language. Use `block` for a building described by its facades (counts of floors and windows become `grid`s in metres, `style:"classic"` for historic ones), `building` for free footprints, `stair` for stairs, `revolve` for turned objects, `loft` for tapering forms, `array` for anything repeated, `cut` for holes, slots and openings. Parts that should touch must touch: the floating check catches the rest.
 3. **Facade or building from a photo** (steps 3-6: straighten an angled photo, `detect_facade`, the inventory before the spec, the image-to-3D reading rules and the systematic errors measured on unseen photos): read `${CLAUDE_SKILL_DIR}/facades.md` and apply every rule in it before writing the spec; the rules were tuned on benchmarks, none is optional.
 7. **Curved and free-form buildings** (towers with a sweeping roof, sails, domes, shells; camera solve with `photo3d`, shape check with `silhouette`): read `${CLAUDE_SKILL_DIR}/photo3d.md`.
@@ -75,10 +80,21 @@ Limits: 2000 parts after expansion, 1000 facade elements, 500 points per polygon
 ## Token rules
 
 - One `build_model` (or fallback `run_python`) per build; never one call per object.
-- Don't call `list_objects` or `get_context` to confirm a build: the summary already gives counts and the bounding box.
-- Images are the expensive part: read the input photo once at most 768 px on the long side, and don't take viewport screenshots to check routine builds.
+- Don't call `list_objects` or `get_context` to confirm a build: the summary already gives counts and the bounding box. Do call one of them once at the start when the task works on existing geometry or a document that may have changed.
+- Images are the expensive part: read the input photo once at most 768 px on the long side, and don't take viewport screenshots to check routine builds. A model from a reference drawing is not routine: compare one shaded image per reference view (measured.md, step 5).
 - Use `rhinospec.check(spec)` (same import, no geometry) when unsure the spec is valid and Rhino is busy.
 - Fall back to hand-written RhinoCommon (`run_python`) or Grasshopper only for what the spec cannot express (fillets, NURBS surfaces from curves, sweeps along curves). Keep that code short and on the `rhinospec` layer tree.
+
+## Hand-written RhinoCommon in `run_python` (Rhino 8, CPython 3)
+
+These failures were measured in Rhino 8; each one has broken real builds.
+- Never write `from Rhino.Geometry import *`. Under pythonnet it skips the core types (`Point3d`, `Vector3d`, `Curve`, `Brep` are missing), so the script dies later with `NameError: name 'Point3d' is not defined`. Import by name (`from Rhino.Geometry import Point3d, Vector3d`) or use `import Rhino.Geometry as rg`.
+- `Curve.CreateInterpolatedCurve(pts, 3, CurveKnotStyle.ChordPeriodic)` returns an open curve unless the last point repeats the first. Repeat it, then check `IsClosed` before lofting or capping.
+- `CapPlanarHoles`, `CreatePlanarBreps`, `CreateFromLoft`, `CreateBooleanUnion` and `CreateBooleanDifference` return `None` (or an empty array) on failure. Raise on that result, and check `IsValid` and `IsSolid` on every solid before adding it. Never keep the uncapped input silently.
+- Create layers and add objects only after all the geometry is built, so that a failed run leaves nothing behind.
+- Count objects with `doc.Objects.GetObjectList(settings)`. `doc.Objects.Count` also counts deleted objects kept for undo. To find what an import added, compare object ids before and after it.
+- STEP and other imports can bring open pieces: join the pieces of each component, cap planar holes, then report the bodies still open with their gap size instead of assuming they are solids.
+- Keep a script idempotent: rerunning it replaces its own layer's objects instead of adding a second copy.
 
 ## Examples
 
