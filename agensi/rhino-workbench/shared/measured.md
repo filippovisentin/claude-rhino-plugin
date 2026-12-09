@@ -49,7 +49,7 @@ Put every question in one message; do not ask one at a time.
   Built this way with eleven sections per part, the highlighter met all nine expected sizes, six measured body heights included, within 0.02 mm.
 - `cut` and `keep` parts are in world coordinates, not in the part's frame: a cutter written relative to its part cuts nothing, and the reply's `notes` say so.
 - Default tolerance is 0.1 mm in any units. Give `tol` per entry for sizes read from a photo or a scaled drawing (about 1-2 px of the scale), never to hide a modelling error.
-- Derive internal cavities and shells from the same section function as the exterior, so walls stay even. Give fitted parts a stated clearance (about 0.02 mm press fit, 0.1-0.2 mm sliding), and list it.
+- Derive internal cavities and shells from the same section function as the exterior, so walls stay even: a shell of a shaped loft is `hollow` (wall thickness) with `open` for the open end (`"end"` for a cap open at the joint, `"start"` for a body open toward it). The wall is the thickness in the section plane; where the outside tapers fast the wall measured square to the surface is thinner (t times the cosine of the slope), and next to a closed end it grows slightly (1.2 became 1.24-1.28 mm in the last 6 mm of the highlighter body): check a section there with `expect`. A shell needs sections that change gradually: where they jump (a width doubling within a few walls of length) the inside crosses the outside and the build answers `hollow failed`: add sections between the two or ease the change. Give fitted parts a stated clearance (about 0.02 mm press fit, 0.1-0.2 mm sliding), and list it.
 
 ## 5. Verify before saying it matches
 

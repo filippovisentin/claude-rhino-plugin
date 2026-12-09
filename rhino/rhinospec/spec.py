@@ -37,6 +37,7 @@ LEAVES = ("panel", "glass", "garage")   # door leaf: panelled, glazed (French, p
 OPENINGS = ("window", "door", "shop")
 SMOOTHABLE = ("extrude", "prism", "revolve", "loft", "pipe")   # smooth: a curve through the points
 SECTION_SHAPES = ("ellipse", "rect", "slot")
+LOFT_OPEN = ("none", "start", "end", "both")   # which ends of a hollow loft are left open
 COMMON_KEYS = ("type", "name", "at", "rot", "tilt", "color", "cut", "keep", "group", "obj", "cat", "join")
 
 _KEYS = {
@@ -48,7 +49,7 @@ _KEYS = {
     "extrude": ("pts", "h", "smooth"),
     "prism": ("pts", "len", "smooth"),
     "revolve": ("profile", "smooth"),
-    "loft": ("sections", "smooth"),
+    "loft": ("sections", "smooth", "hollow", "open"),
     "pipe": ("path", "r", "smooth"),
     "panel": ("size", "t", "holes"),
     "array": ("of", "n", "step"),
@@ -236,6 +237,22 @@ def _primitive(part, path, allow_cut=True):
                 out["sections"].append(_section_shape(s, sp, z))
         if g("smooth") and "pts" not in out["sections"][0]:
             _fail(path + ".smooth", "shaped sections are already smooth; smooth is for point sections")
+        if "hollow" in part:   # a shell: wall thickness, offset inward from every section
+            t_wall = _num(part["hollow"], path + ".hollow", positive=True)
+            for i, s in enumerate(out["sections"]):
+                if "w" in s and t_wall * 2 >= min(s["w"], s["h"]):
+                    _fail("%s.sections[%d]" % (path, i), "too small for a %g wall (needs w and h > %g)" % (t_wall, 2 * t_wall))
+            ends = part.get("open", "none")
+            if ends not in LOFT_OPEN:
+                _fail(path + ".open", "expected one of %s" % ", ".join(LOFT_OPEN))
+            zs = [s["z"] for s in out["sections"]]
+            if ends in ("none", "end") and zs[1] - zs[0] <= t_wall:
+                _fail(path + ".sections[1].z", "a closed start needs the second section more than one wall from the first")
+            if ends in ("none", "start") and zs[-1] - zs[-2] <= t_wall:
+                _fail(path + ".sections[%d].z" % (len(zs) - 2), "a closed end needs the last two sections more than one wall apart")
+            out["hollow"], out["open"] = t_wall, ends
+        elif "open" in part:
+            _fail(path + ".open", "open needs hollow (the wall thickness)")
     elif t == "pipe":
         out["path"] = _pts(g("path"), path + ".path", 3, 2)
         out["r"] = _num(g("r"), path + ".r", positive=True)

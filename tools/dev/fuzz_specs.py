@@ -153,6 +153,9 @@ def primitive(r):
             secs.append(s)
             z += r.uniform(0.3, 3)
         p["sections"] = secs
+        if r.random() < 0.3:   # a shell: the wall must fit every section and the end gaps
+            p["hollow"] = max(0.01, round(min(min(s["w"], s["h"]) for s in secs) * r.uniform(0.05, 0.3), 2))
+            p["open"] = r.choice(("none", "start", "end", "both"))
     elif t == "loft":
         p["sections"] = [{"pts": [[x * s, y * s] for x, y in sq], "z": z} for s, z in ((1, 0), (round(r.uniform(0.2, 1.5), 2), round(r.uniform(0.5, 4), 2)))]
     elif t == "pipe":

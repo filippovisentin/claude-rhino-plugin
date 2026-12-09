@@ -230,6 +230,88 @@ def _revolve(profile, tol, smooth=False):
     return _outward(brep)
 
 
+def _solid_loft(curves, sections, tol):
+    lofts = rg.Brep.CreateFromLoft(_net(rg.Curve, curves), rg.Point3d.Unset, rg.Point3d.Unset, rg.LoftType.Normal, False)
+    if not lofts:
+        return None
+    return _outward(_cap(lofts[0], sections, tol))
+
+
+def _inward(curve, t, tol):
+    """The closed planar curve offset inward by t: exact (Rhino's offset, not a scaled section),
+    so the wall keeps its thickness around ellipse and slot ends too. The inward side is the one
+    with the smaller area."""
+    plane = rg.Plane(rg.Point3d(0, 0, curve.PointAtStart.Z), rg.Vector3d.ZAxis)
+    best = None
+    for d in (t, -t):
+        offs = curve.Offset(plane, d, tol, rg.CurveOffsetCornerStyle.Sharp)
+        if not offs or len(offs) != 1 or not offs[0].IsClosed:
+            continue
+        amp = rg.AreaMassProperties.Compute(offs[0])
+        if amp is not None and (best is None or amp.Area < best[0]):
+            best = (amp.Area, offs[0])
+    outer = rg.AreaMassProperties.Compute(curve)
+    if best is None or outer is None or best[0] >= outer.Area:
+        return None
+    return best[1]
+
+
+def _shrunk(s, t, tol):
+    """The inner section when the exact offset fails: a flat ellipse whose end radius (h^2/2w)
+    is under the wall has no clean offset (it would cusp). The same shape t smaller on every
+    side keeps the wall exact on the axes and on straight sides. Point sections have none."""
+    if "shape" not in s:
+        return None
+    inner = dict(s, w=s["w"] - 2 * t, h=s["h"] - 2 * t)
+    if s["shape"] == "rect":
+        inner["r"] = max(0.0, s["r"] - t)
+    if s["shape"] == "slot":
+        inner["flat"] = s["flat"] if s["flat"] < inner["w"] else inner["w"] * 0.9   # ends thinner than the wall
+    return _section_curve(inner, tol)
+
+
+def _hollow_loft(curves, p, tol):
+    """A loft shell `hollow` thick. Each section is offset inward; a closed end keeps a wall as
+    thick as the sides (the first or last inner section moves in by t), an open end is cut
+    through (the inner section moves out by t)."""
+    t, ends = p["hollow"], p.get("open", "none")
+    outer = _solid_loft(curves, p["sections"], tol)
+    inner = [_inward(c, t, tol) or _shrunk(s, t, tol) for c, s in zip(curves, p["sections"])]
+    if outer is None or any(c is None for c in inner):
+        return None
+    first = -t if ends in ("start", "both") else t
+    last = t if ends in ("end", "both") else -t
+    inner[0].Transform(rg.Transform.Translation(0, 0, first))
+    inner[-1].Transform(rg.Transform.Translation(0, 0, last))
+    core = _solid_loft(inner, p["sections"], tol)
+    if core is None or not core.IsSolid:
+        return None
+    if ends == "none":
+        # a sealed cavity touches nothing, and a boolean difference returns nothing for it:
+        # the cavity becomes an inward-facing inner shell of the same solid instead
+        hit, crossing, _ = rg.Intersect.Intersection.BrepBrep(outer, core, tol)
+        if not hit or len(crossing) or not outer.IsPointInside(core.GetBoundingBox(True).Center, tol, False):
+            return None
+        sealed = outer.DuplicateBrep()
+        core.Flip()
+        sealed.Append(core)
+        return _sound(sealed, outer)
+    shell = rg.Brep.CreateBooleanDifference(_net(rg.Brep, [outer]), _net(rg.Brep, [core]), tol)
+    if not shell:
+        return None
+    return _sound(_outward(max(shell, key=lambda b: b.GetVolume())), outer)
+
+
+def _sound(shell, outer):
+    """The shell, or None when it is not a real one. The document splits faces at kinks when a
+    brep is added, and a difference can come back valid and closed yet lose all its volume in
+    that split (measured on a fuzzed loft): split here, then the shell must still be a valid
+    solid holding material, and less of it than the outside."""
+    shell.Faces.SplitKinkyFaces(Rhino.RhinoMath.DefaultAngleTolerance, True)
+    vol = shell.GetVolume()
+    return shell if shell.IsValid and shell.IsSolid and 0 < vol < outer.GetVolume() else None
+
+
 def _local_brep(p, tol):
     t = p["type"]
     if t == "box":
@@ -264,6 +346,8 @@ def _local_brep(p, tol):
             curves = [_section_curve(s, tol) for s in p["sections"]]
         if any(c is None for c in curves):
             return None
+        if p.get("hollow"):
+            return _hollow_loft(curves, p, tol)
         lofts = rg.Brep.CreateFromLoft(_net(rg.Curve, curves), rg.Point3d.Unset, rg.Point3d.Unset, rg.LoftType.Normal, False)
         if not lofts:
             return None
@@ -490,7 +574,12 @@ def build(spec, doc=None, redraw=True):
             label = p.get("name") or "parts[%d] %s" % (i, p["type"])
             brep = _placed(p, scale, tol)
             if brep is None or not brep.IsValid:
-                warnings.append("%s: geometry failed, skipped" % label)
+                if p.get("hollow") and _placed(dict(p, hollow=None), scale, tol) is not None:
+                    warnings.append("%s: hollow failed, skipped: the inside crosses the outside between "
+                                    "sections that change too fast for a %g wall; add sections, ease the "
+                                    "change or thin the wall" % (label, p["hollow"]))
+                else:
+                    warnings.append("%s: geometry failed, skipped" % label)
                 continue
             if p.get("keep"):
                 # intersection, one keep part at a time: a volume read from several views

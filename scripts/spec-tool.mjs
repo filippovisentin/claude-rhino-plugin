@@ -25,7 +25,7 @@ block (corner photos): w (x), d (y), h, t, style, palette, floors, roof, roof_h,
 Result: {"ok":true,"added":n,"bbox":..}, plus "floating" parts and "notes" to fix, or {"ok":false,"error":"path: reason"}.`;
 
 const EXPECT_DOC = ` Top-level expect, for given sizes: [{name (part name, join or group, or *), size, min, max:[x,y,z] (null skips an axis), at:{x:80} (the section by that plane: a station), tol (default 0.1 mm)}] in spec units. check_model answers expect_planned, build_model measures the built geometry and answers expect_ok and expect_fail (want, got, off): fix every expect_fail.
-Measured shapes: loft sections may be {z, shape: ellipse|rect|slot, w, h, r (rect corners), flat (slot: straight sides along x at y=+-h/2, half-ellipse ends), c:[x,y]}, exact curves; smooth:true on extrude, prism, revolve, pipe and point lofts draws a curve through the points.`;
+Measured shapes: loft sections may be {z, shape: ellipse|rect|slot, w, h, r (rect corners), flat (slot: straight sides along x at y=+-h/2, half-ellipse ends), c:[x,y]}, exact curves; smooth:true on extrude, prism, revolve, pipe and point lofts draws a curve through the points. hollow (wall thickness) on a loft makes a shell offset inward, open: none|start|end|both leaves its ends open.`;
 
 export const TOOLS = [
   {

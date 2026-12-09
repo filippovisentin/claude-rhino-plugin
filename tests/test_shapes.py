@@ -142,5 +142,38 @@ class StrayCuts(unittest.TestCase):
         self.assertNotIn("notes", out)
 
 
+class Hollow(unittest.TestCase):
+    """hollow: a shell whose inner sections are the outer ones offset inward (the highlighter's
+    1.2 mm cap and body). Built in Rhino 8: walls 1.197-1.200 mm, closed ends 1.2 mm on the axis."""
+
+    END = dict(SLOT, z=75, w=18, h=12, flat=12)
+
+    def test_normalised(self):
+        p = one(loft(SLOT, self.END, hollow=1.2, open="start"))["parts"][0]
+        self.assertEqual((p["hollow"], p["open"]), (1.2, "start"))
+        self.assertEqual(one(loft(SLOT, self.END, hollow=1))["parts"][0]["open"], "none")
+
+    def test_errors(self):
+        cases = [
+            (loft(SLOT, self.END, hollow=0), "hollow"),
+            (loft(SLOT, self.END, hollow=6), "sections[1]"),          # h 12 needs a wall under 6
+            (loft(SLOT, self.END, hollow=1, open="top"), ".open"),
+            (loft(SLOT, self.END, open="end"), "open needs hollow"),
+            (loft(SLOT, dict(self.END, z=1), hollow=1.2), "second section"),
+            (loft(SLOT, dict(self.END, z=1), hollow=1.2, open="both"), None),  # both ends open: allowed
+        ]
+        for part, msg in cases:
+            if msg is None:
+                one(part)
+                continue
+            with self.assertRaises(SpecError) as cm:
+                one(part)
+            self.assertIn(msg, str(cm.exception))
+
+    def test_planned_box_is_the_outside(self):
+        p = one(loft(SLOT, self.END, hollow=1.2))["parts"][0]
+        self.assertEqual(bbox(p), [-13.5, -8.5, 0, 13.5, 8.5, 75])
+
+
 if __name__ == "__main__":
     unittest.main()
