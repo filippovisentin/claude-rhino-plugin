@@ -8,6 +8,7 @@ touch the user's own layers.
 from __future__ import division
 
 import math
+import time
 
 import Rhino
 import Rhino.Geometry as rg
@@ -398,6 +399,56 @@ def _placed(p, scale, tol):
     return brep
 
 
+CUT_GRID = 6          # lattice points per axis in each cutter's reach
+CUT_CHECK_S = 4.0     # seconds of cut checking per build; the rest are counted, not checked
+
+
+def _cut_mismatch(brep, cutters, pieces, tol):
+    """The worst share, over the cutters, of a lattice in the cutter's reach (its box within the
+    part's) where the result disagrees with what the cut must leave: inside the part and outside
+    every cutter. One lattice per cutter, so a small window dropped from a long wall is seen. In
+    Rhino 8 a boolean difference at the document tolerance can drop part of the cut and still
+    return a valid closed solid (RH-97145, still open in 8.35); this check needs no boolean."""
+    part, n, worst = brep.GetBoundingBox(True), CUT_GRID, 0.0
+    for cutter in cutters:
+        region = rg.BoundingBox.Intersection(cutter.GetBoundingBox(True), part)
+        if not region.IsValid:
+            continue
+        d, bad = region.Max - region.Min, 0
+        for i in range(n):
+            for j in range(n):
+                for k in range(n):
+                    q = rg.Point3d(region.Min.X + d.X * (i + 0.5) / n, region.Min.Y + d.Y * (j + 0.5) / n,
+                                   region.Min.Z + d.Z * (k + 0.5) / n)
+                    want = brep.IsPointInside(q, tol, True) and not any(c.IsPointInside(q, tol, False) for c in cutters)
+                    if want != any(r.IsPointInside(q, tol, True) for r in pieces):
+                        bad += 1
+        worst = max(worst, bad / float(n ** 3))
+    return worst
+
+
+def _cut(brep, cutters, tol, check):
+    """The boolean difference, checked. Returns (pieces or None, how): how is "" for a clean cut,
+    "redone" when the first result disagreed with the lattice (or failed) and ten times the
+    tolerance, the published workaround, gave one that agrees, "unsure" when no result agrees.
+    The raw result of the first try is what an unchecked cut gets."""
+    first = None
+    for t in (tol, tol * 10):
+        diff = rg.Brep.CreateBooleanDifference(_net(rg.Brep, [brep]), _net(rg.Brep, cutters), t)
+        if not diff:
+            if diff is not None and first is None:
+                return diff, ""   # empty: the cut takes everything (the caller checks)
+            continue
+        pieces = list(diff)
+        if not check:
+            return pieces, ""
+        # a lattice point on a face can fall either side: allow a few
+        if _cut_mismatch(brep, cutters, pieces, tol) <= 0.01:
+            return pieces, ("" if t == tol else "redone")
+        first = first or pieces
+    return (first, "unsure") if first else (None, "")
+
+
 def _engulfed(brep, cutters):
     """True when one cutter's bounding box contains the part's: the cut leaves nothing."""
     bb = brep.GetBoundingBox(True)
@@ -628,6 +679,7 @@ def build(spec, doc=None, redraw=True):
     tol = doc.ModelAbsoluteTolerance
     scale = Rhino.RhinoMath.UnitScale(UNIT_SYSTEMS[spec["units"]], doc.ModelUnitSystem)
     warnings = []
+    cuts = {"checked": 0, "unchecked": 0, "redone": 0, "s": 0.0}   # s: seconds spent checking
     cache = {}
     layer_idx, layer_name = _layer(doc, [spec["layer"]], cache=cache)
     lang = spec.get("lang", "en")
@@ -680,11 +732,20 @@ def build(spec, doc=None, redraw=True):
             pieces = [brep]
             if p.get("cut"):
                 cutters = [c for c in (_placed(c, scale, tol) for c in p["cut"]) if c is not None]
-                diff = None
+                diff, how = None, ""
                 if cutters:
-                    diff = rg.Brep.CreateBooleanDifference(_net(rg.Brep, [brep]), _net(rg.Brep, cutters), tol)
+                    check, t0 = cuts["s"] < CUT_CHECK_S, time.time()
+                    diff, how = _cut(brep, cutters, tol, check)
+                    cuts["checked" if check else "unchecked"] += 1
+                    if check:
+                        cuts["s"] += time.time() - t0
                 if diff:
                     pieces = list(diff)  # a cut can split a part: keep every piece
+                    if how == "redone":
+                        cuts["redone"] += 1
+                    elif how == "unsure":
+                        warnings.append("%s: cut may be wrong (Rhino's boolean disagrees with an inside test "
+                                        "at two tolerances): check its volume" % label)
                 elif diff is not None and cutters and _engulfed(brep, cutters):
                     warnings.append("%s: cut removes the whole part, skipped" % label)
                     continue
@@ -749,6 +810,12 @@ def build(spec, doc=None, redraw=True):
     r3 = lambda pt: [round(pt.X, 3), round(pt.Y, 3), round(pt.Z, 3)]
     out = {"ok": True, "layer": layer_name, "added": len(ids), "removed": removed,
            "layers": len(used), "units": str(doc.ModelUnitSystem)}
+    if cuts["checked"] or cuts["unchecked"]:
+        # each cut is checked against an inside test (Rhino 8 booleans can be silently wrong)
+        out["cuts_checked"] = cuts["checked"]
+        for k in ("redone", "unchecked"):
+            if cuts[k]:
+                out["cuts_" + k] = cuts[k]
     if ids:
         out["bbox"] = [r3(bbox.Min), r3(bbox.Max)]
     if spec.get("expect"):

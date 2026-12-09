@@ -69,6 +69,8 @@ The plugin folder, written `<plugin>` in facades.md and photo3d.md, is `${CLAUDE
 
 `apart` (top level): groups of part names, joins or groups that must not overlap, `[["Cap","Body"]]`; the build answers `apart_ok`, `overlap` (`a`, `b`, `volume`, `at`, spec units) and `apart_unsure`. Touching is allowed; overlaps thinner than `apart_tol` (the document tolerance) are not seen.
 
+Every `cut` is checked against an inside test (Rhino 8 booleans can be silently wrong, RH-97145): the reply counts `cuts_checked`, `cuts_redone` (redone at ten times the tolerance) and `cuts_unchecked` (past the 4 s check budget); `cut may be wrong` in the warnings means no tolerance gave a result that agrees.
+
 Limits: 2000 parts after expansion, 1000 facade elements, 500 points per polygon, coordinates within 1e6, 200 `expect` entries, 100 `apart` pairs.
 
 ## Workflow
