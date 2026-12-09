@@ -175,5 +175,42 @@ class Hollow(unittest.TestCase):
         self.assertEqual(bbox(p), [-13.5, -8.5, 0, 13.5, 8.5, 75])
 
 
+class Round(unittest.TestCase):
+    """round: filleted edges on box, cyl and extrude (built in Rhino 8: sides-only and rim volumes
+    equal the analytic ones to 0.01 mm3, all edges within 0.01 %)."""
+
+    def test_normalised(self):
+        p = one({"type": "box", "size": [40, 30, 20], "round": 3})["parts"][0]
+        self.assertEqual((p["round"], p["edges"]), (3, ["sides", "top", "bottom"]))
+        p = one({"type": "cyl", "r": 15, "h": 20, "round": 2})["parts"][0]
+        self.assertEqual(p["edges"], ["top", "bottom"])   # a cylinder has no side edges
+        p = one({"type": "box", "size": [4, 4, 4], "round": 1, "edges": "top"})["parts"][0]
+        self.assertEqual(p["edges"], ["top"])
+
+    def test_errors(self):
+        L = [[0, 0], [30, 0], [30, 10], [10, 10], [10, 30], [0, 30]]
+        cases = [
+            ({"type": "box", "size": [40, 30, 20], "round": 15}, "under half the shortest side"),
+            ({"type": "box", "size": [40, 30, 4], "round": 2}, "under half the height"),
+            ({"type": "box", "size": [40, 30, 4], "round": 2, "edges": "top"}, None),        # one end: r < h
+            ({"type": "box", "size": [40, 30, 20], "round": 3, "edges": "corners"}, ".edges"),
+            ({"type": "box", "size": [40, 30, 20], "edges": "top"}, "edges needs round"),
+            ({"type": "cyl", "r": 5, "h": 9, "round": 1, "edges": "sides"}, "only top and bottom"),
+            ({"type": "extrude", "pts": L, "h": 8, "round": 5}, "shortest side (10)"),
+            ({"type": "sphere", "r": 5, "round": 1}, "round"),                               # not on spheres
+        ]
+        for part, msg in cases:
+            if msg is None:
+                one(part)
+                continue
+            with self.assertRaises(SpecError) as cm:
+                one(part)
+            self.assertIn(msg, str(cm.exception))
+
+    def test_box_unchanged(self):
+        p = one({"type": "box", "size": [40, 30, 20], "round": 3})["parts"][0]
+        self.assertEqual(bbox(p), [0, 0, 0, 40, 30, 20])
+
+
 if __name__ == "__main__":
     unittest.main()

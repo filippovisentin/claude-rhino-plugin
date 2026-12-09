@@ -28,6 +28,7 @@ Put every question in one message; do not ask one at a time.
   - a section with flat sides and rounded ends tangent to them: a `loft` of shaped sections, `{"z", "shape":"slot", "w", "h", "flat"}` (two straight sides along x, `flat` long, at y = +-h/2, closed by half-ellipses); `"ellipse"` and `"rect"` (corner radius `r`) for the others; `c:[x,y]` moves a section off the axis. Sections are exact curves, so tangency is exact.
   - a silhouette measured at stations: one shaped section per station (every 5-10 % of the length, closer where the curve turns), with `w`, `h` and `flat` from the fitted profile.
   - a profile, outline or path through measured points: `smooth:true` on `revolve`, `prism`, `extrude`, `pipe` or a point `loft`. A smooth curve can bulge past its points (a vase 60 mm high once came out 61.1): put the extremes in `expect` and add a point where it overshoots.
+  - rounded edges of a box, a cylinder or an extruded outline: `round` (the fillet radius from the drawing) with `edges` when only some are rounded (`["sides"]` for rounded corners in plan, `["top"]` for a softened top). Cuts come after the fillet, so holes stay sharp.
   - A loft runs along z: `tilt:[0,90]` lays it along +x (its section x becomes -z, its y stays y).
 - Name parts from their functional size, not from their bounding box: a pin is named from its shank, not its head (D4, not D7); a prefix rule must not catch other names (`PART` also matches `PARTING_LOCK`): use exact names or a separator.
 

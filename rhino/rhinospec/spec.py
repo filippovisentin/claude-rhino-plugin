@@ -37,16 +37,17 @@ LEAVES = ("panel", "glass", "garage")   # door leaf: panelled, glazed (French, p
 OPENINGS = ("window", "door", "shop")
 SMOOTHABLE = ("extrude", "prism", "revolve", "loft", "pipe")   # smooth: a curve through the points
 SECTION_SHAPES = ("ellipse", "rect", "slot")
-LOFT_OPEN = ("none", "start", "end", "both")   # which ends of a hollow loft are left open
+LOFT_OPEN = ("none", "start", "end", "both")
+ROUND_EDGES = ("sides", "top", "bottom")   # edges along the height, around the top face, around the bottom   # which ends of a hollow loft are left open
 COMMON_KEYS = ("type", "name", "at", "rot", "tilt", "color", "cut", "keep", "group", "obj", "cat", "join")
 
 _KEYS = {
-    "box": ("size",),
-    "cyl": ("r", "h"),
+    "box": ("size", "round", "edges"),
+    "cyl": ("r", "h", "round", "edges"),
     "cone": ("r", "h", "r2"),
     "sphere": ("r",),
     "torus": ("R", "r"),
-    "extrude": ("pts", "h", "smooth"),
+    "extrude": ("pts", "h", "smooth", "round", "edges"),
     "prism": ("pts", "len", "smooth"),
     "revolve": ("profile", "smooth"),
     "loft": ("sections", "smooth", "hollow", "open"),
@@ -256,6 +257,8 @@ def _primitive(part, path, allow_cut=True):
     elif t == "pipe":
         out["path"] = _pts(g("path"), path + ".path", 3, 2)
         out["r"] = _num(g("r"), path + ".r", positive=True)
+    if "round" in part or "edges" in part:
+        _round(part, out, path)
     if t in SMOOTHABLE and "smooth" in part:
         if not isinstance(part["smooth"], bool):
             _fail(path + ".smooth", "expected true or false")
@@ -281,6 +284,38 @@ def _primitive(part, path, allow_cut=True):
             out["holes"].append(hole)
         check_holes(out["size"], out["holes"], path + ".holes")
     return out
+
+
+def _round(part, out, path):
+    """`round`: a fillet radius on the edges of a box, cyl or extrude, before any cut.
+    `edges`: "all" (default) or any of sides, top, bottom; a cyl has only top and bottom rims."""
+    if "round" not in part:
+        _fail(path + ".edges", "edges needs round (the fillet radius)")
+    r = _num(part["round"], path + ".round", positive=True)
+    e = part.get("edges", "all")
+    names = list(ROUND_EDGES) if e == "all" else [e] if isinstance(e, str) else e
+    if not isinstance(names, list) or not names or any(n not in ROUND_EDGES for n in names) or len(set(names)) != len(names):
+        _fail(path + ".edges", 'expected "all" or a list of %s' % ", ".join(ROUND_EDGES))
+    t = out["type"]
+    if t == "cyl":
+        names = [n for n in names if n != "sides"]
+        if not names:
+            _fail(path + ".edges", "a cylinder has only top and bottom rims")
+    ends = sum(1 for n in names if n != "sides")
+    if t == "box":
+        plan = min(out["size"][0], out["size"][1])
+        height = out["size"][2]
+    elif t == "cyl":
+        plan, height = 2 * out["r"], out["h"]
+    else:   # extrude: the shortest side of the outline
+        pts = out["pts"]
+        plan = min(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5 for a, b in zip(pts, pts[1:] + pts[:1]))
+        height = out["h"]
+    if 2 * r >= plan:
+        _fail(path + ".round", "must be under half the shortest side (%g)" % plan)
+    if ends and r * ends >= height:
+        _fail(path + ".round", "must be under %sthe height (%g)" % ("half " if ends == 2 else "", height))
+    out["round"], out["edges"] = r, names
 
 
 def _section_shape(s, sp, z):

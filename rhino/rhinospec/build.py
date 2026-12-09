@@ -381,8 +381,46 @@ def _local_brep(p, tol):
     return None
 
 
+def _rounded(brep, p, tol):
+    """The part with its chosen edges filleted (`round`), or None when the fillet fails. Edges are
+    picked in the part's own frame: top and bottom lie in the highest and lowest face, sides run
+    between them. Seams and edges between tangent faces are left alone."""
+    box = brep.GetBoundingBox(True)
+    picked = []
+    for e in brep.Edges:
+        faces = e.AdjacentFaces()
+        if len(faces) != 2 or faces[0] == faces[1]:
+            continue   # a seam
+        mid = e.PointAt(e.Domain.Mid)
+        na = brep.Faces[faces[0]].NormalAt(*brep.Faces[faces[0]].ClosestPoint(mid)[1:3])
+        nb = brep.Faces[faces[1]].NormalAt(*brep.Faces[faces[1]].ClosestPoint(mid)[1:3])
+        if rg.Vector3d.VectorAngle(na, nb) < math.radians(1.0):
+            continue   # tangent faces: nothing to round
+        ends = [e.PointAtStart, e.PointAtEnd, mid]
+        if all(abs(q.Z - box.Max.Z) <= tol for q in ends):
+            kind = "top"
+        elif all(abs(q.Z - box.Min.Z) <= tol for q in ends):
+            kind = "bottom"
+        else:
+            kind = "sides"
+        if kind in p["edges"]:
+            picked.append(e.EdgeIndex)
+    if not picked:
+        return brep
+    r = p["round"]
+    out = rg.Brep.CreateFilletEdges(brep, _net(int, picked), _net(float, [r] * len(picked)),
+                                    _net(float, [r] * len(picked)), rg.BlendType.Fillet, rg.RailType.RollingBall, tol)
+    if not out or len(out) != 1:
+        return None
+    b = _outward(out[0])
+    vol = b.GetVolume() if b.IsSolid else 0
+    return b if b.IsValid and 0 < vol < brep.GetVolume() else None
+
+
 def _placed(p, scale, tol):
     brep = _local_brep(p, tol / scale)
+    if brep is not None and p.get("round"):
+        brep = _rounded(brep, p, tol / scale)
     if brep is None:
         return None
     xf = rg.Transform.Scale(rg.Point3d.Origin, scale)
@@ -711,6 +749,13 @@ def build(spec, doc=None, redraw=True):
         for i, p in enumerate(spec["parts"]):
             label = p.get("name") or "parts[%d] %s" % (i, p["type"])
             brep = _placed(p, scale, tol)
+            if (brep is None or not brep.IsValid) and p.get("round"):
+                sharp = _placed(dict(p, round=None), scale, tol)
+                if sharp is not None and sharp.IsValid:   # a missing part is worse than a sharp one
+                    warnings.append("%s: round failed, kept sharp: Rhino could not fillet these edges with r %g "
+                                    "(a curve in the outline tighter than r?); try a smaller radius or fewer edges"
+                                    % (label, p["round"]))
+                    brep = sharp
             if brep is None or not brep.IsValid:
                 if p.get("hollow") and _placed(dict(p, hollow=None), scale, tol) is not None:
                     warnings.append("%s: hollow failed, skipped: the inside crosses the outside between "
@@ -731,7 +776,9 @@ def build(spec, doc=None, redraw=True):
                     brep = res
             pieces = [brep]
             if p.get("cut"):
-                cutters = [c for c in (_placed(c, scale, tol) for c in p["cut"]) if c is not None]
+                cutters = [c for c in ((_placed(c, scale, tol) or (_placed(dict(c, round=None), scale, tol)
+                                                                     if c.get("round") else None))
+                                       for c in p["cut"]) if c is not None]   # a cutter whose fillet fails cuts sharp
                 diff, how = None, ""
                 if cutters:
                     check, t0 = cuts["s"] < CUT_CHECK_S, time.time()

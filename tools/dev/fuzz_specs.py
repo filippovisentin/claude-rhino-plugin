@@ -177,6 +177,20 @@ def primitive(r):
         points = "loft"
     if points and r.random() < 0.3 and (points == "loft" or len(p[points]) >= 3):
         p["smooth"] = True
+    if r.random() < 0.25 and t in ("box", "cyl", "extrude"):   # filleted edges, under every limit
+        if t == "box":
+            plan, height = min(p["size"][:2]), p["size"][2]
+        elif t == "cyl":
+            plan, height = 2 * p["r"], p["h"]
+        else:
+            q = p["pts"]
+            plan = min(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5 for a, b in zip(q, q[1:] + q[:1]))
+            height = p["h"]
+        rad = round(min(plan, height) * r.uniform(0.05, 0.45), 3)
+        if rad > 0:
+            p["round"] = rad
+            if r.random() < 0.5:
+                p["edges"] = r.sample(["sides", "top", "bottom"] if t != "cyl" else ["top", "bottom"], 1)
     if r.random() < 0.2 and t in ("box", "cyl", "extrude"):
         p["cut"] = [{"type": "cyl", "at": [at[0], at[1], at[2] - 1], "r": round(r.uniform(0.05, 1), 2), "h": 10}]
     return p

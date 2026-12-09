@@ -63,7 +63,8 @@ class Measured(unittest.TestCase):
                        "`apart`",                                  # interference checked, not eyeballed
                        "0.002 mm or finer",                        # press fit below the doc tolerance
                        "RH-97145",
-                       "cuts_unchecked"):                          # cuts past the check budget                                # Rhino 8 booleans wrong at doc tolerance
+                       "cuts_unchecked",
+                       "holes stay sharp"):                        # fillet before the cuts                          # cuts past the check budget                                # Rhino 8 booleans wrong at doc tolerance
             self.assertIn(lesson, text)
 
     def test_doctor_knows_rhino_9_and_the_wrong_window(self):
