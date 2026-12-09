@@ -138,6 +138,24 @@ def primitive(r):
     elif t == "revolve":
         zs = sorted(round(r.uniform(0, 4), 2) for _ in range(4))
         p["profile"] = [[0, zs[0]]] + [[round(r.uniform(0.1, 2), 2), z] for z in zs[1:-1]] + [[0, zs[-1] + 0.1]]
+    elif t == "loft" and r.random() < 0.5:
+        # shaped sections (measured products): ellipse, rounded rect, slot
+        secs, z = [], 0.0
+        for _ in range(r.randint(2, 5)):
+            w, h = round(r.uniform(0.3, 3), 2), round(r.uniform(0.3, 3), 2)
+            s = {"z": round(z, 2), "shape": r.choice(("ellipse", "rect", "slot")), "w": w, "h": h}
+            if s["shape"] == "rect" and r.random() < 0.7:
+                s["r"] = round(r.uniform(0, min(w, h) / 2 * 0.9), 2)
+            if s["shape"] == "slot":
+                s["flat"] = round(r.uniform(0, w * 0.9), 2)
+            if r.random() < 0.3:
+                s["c"] = [round(r.uniform(-0.5, 0.5), 2), round(r.uniform(-0.5, 0.5), 2)]
+            secs.append(s)
+            z += r.uniform(0.3, 3)
+        p["sections"] = secs
+        if r.random() < 0.3:   # a shell: the wall must fit every section and the end gaps
+            p["hollow"] = max(0.01, round(min(min(s["w"], s["h"]) for s in secs) * r.uniform(0.05, 0.3), 2))
+            p["open"] = r.choice(("none", "start", "end", "both"))
     elif t == "loft":
         p["sections"] = [{"pts": [[x * s, y * s] for x, y in sq], "z": z} for s, z in ((1, 0), (round(r.uniform(0.2, 1.5), 2), round(r.uniform(0.5, 4), 2)))]
     elif t == "pipe":
@@ -154,6 +172,25 @@ def primitive(r):
                         hole[1] < o[1] + o[3] + 0.01 and o[1] < hole[1] + hole[3] + 0.01) for o in holes):
                 holes.append(hole)
         p.update(size=[w, h], t=round(r.uniform(0.05, 0.6), 2), holes=holes)
+    points = {"extrude": "pts", "prism": "pts", "revolve": "profile", "pipe": "path"}.get(t)
+    if t == "loft" and "pts" in p["sections"][0]:
+        points = "loft"
+    if points and r.random() < 0.3 and (points == "loft" or len(p[points]) >= 3):
+        p["smooth"] = True
+    if r.random() < 0.25 and t in ("box", "cyl", "extrude"):   # filleted edges, under every limit
+        if t == "box":
+            plan, height = min(p["size"][:2]), p["size"][2]
+        elif t == "cyl":
+            plan, height = 2 * p["r"], p["h"]
+        else:
+            q = p["pts"]
+            plan = min(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5 for a, b in zip(q, q[1:] + q[:1]))
+            height = p["h"]
+        rad = round(min(plan, height) * r.uniform(0.05, 0.45), 3)
+        if rad > 0:
+            p["round"] = rad
+            if r.random() < 0.5:
+                p["edges"] = r.sample(["sides", "top", "bottom"] if t != "cyl" else ["top", "bottom"], 1)
     if r.random() < 0.2 and t in ("box", "cyl", "extrude"):
         p["cut"] = [{"type": "cyl", "at": [at[0], at[1], at[2] - 1], "r": round(r.uniform(0.05, 1), 2), "h": 10}]
     return p

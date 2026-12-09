@@ -2,7 +2,7 @@
 // Client -> router traffic passes through untouched; router -> client messages go through
 // transformLine, which restores images the router nests inside text. RHINO_MCP_RAW=1 disables that.
 import { spawn } from "node:child_process";
-import { findRouter, packagesRoots } from "./find-router.mjs";
+import { findRouter, packagesRoots, routerArgs } from "./find-router.mjs";
 import { transformLine } from "./unwrap.mjs";
 import { createSpecBridge } from "./spec-tool.mjs";
 import { findDetector } from "./facade-detector.mjs";
@@ -25,7 +25,7 @@ if (!router) {
 // --safe (the Rhino panel): only the tools in SAFE_TOOLS, never raw passthrough.
 const safe = process.argv.includes("--safe");
 const raw = !safe && process.env.RHINO_MCP_RAW === "1";
-const child = spawn(router, process.argv.slice(2).filter((a) => a !== "--safe"), {
+const child = spawn(router, routerArgs(process.argv.slice(2)), {
   stdio: ["pipe", raw ? "inherit" : "pipe", "inherit"],
   windowsHide: true,
 });

@@ -1,6 +1,6 @@
 ---
 name: rhino-doctor
-description: Diagnose and fix the connection between Claude and Rhino 8. Use when Rhino MCP tools fail, time out, or are missing, when errors mention port 10500, "Could not connect to Rhino", "Invalid response frame length", "mcpstart", or when the user asks to connect Claude to Rhino or Grasshopper.
+description: Diagnose and fix the connection between Claude and Rhino 8 or 9. Use when Rhino MCP tools fail, time out, or are missing, when errors mention port 10500, "Could not connect to Rhino", "Invalid response frame length", "mcpstart", or when the user asks to connect Claude to Rhino or Grasshopper.
 ---
 
 # Rhino doctor
@@ -34,6 +34,14 @@ Each line is `OK`, `WARN` or `FAIL`. Fix the first `FAIL` before looking at the 
 | `detector` | WARN: `gpu not available, running on CPU` | The detector still works, about 0.4 s per photo. For the GPU: update the NVIDIA driver (570 or newer) and restart; a `--cpu` install stays on the CPU until the setup is run without `--cpu`. |
 | `detector` | Setup stops at `prereqs` | Follow its message: install the NVIDIA driver or use `--cpu`; install `uv`; `gh auth login`; ask to be added to the repository; free disk space. |
 | `detector` | INFO: `using repo data/` or `using RHINO_FACADE_…` | Development PC or a manual override: nothing to fix. |
+
+## Symptom: Rhino 9
+
+The router targets Rhino 8 by default. For Rhino 9 set `RHINO_MCP_VERSION=9` in the environment that starts the client (the launcher passes McNeel's `-v 9` to the router; an explicit `-v` in the server's arguments wins). Rhino 9 ships the MCP plugin built in rather than as a package: when the doctor finds no router in the packages folder on a Rhino 9 PC, set `RHINO_MCP_ROUTER` to the `rhino-mcp-router` executable of that install. Grasshopper 2 tools need Rhino 9.
+
+## Symptom: the model was built, but the user does not see it
+
+Several Rhino windows were open and the work went to another one, or to a second Rhino the router started (after `_-Open`, or when the first one did not answer). Call `list_slots` and `get_context`, compare the object count and layers with the window the user is looking at, and build again with that slot. Close the extra Rhino only with the user's consent: it may hold the file open.
 
 ## Symptom: "Invalid response frame length 1213486160"
 
